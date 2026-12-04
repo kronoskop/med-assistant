@@ -22,6 +22,12 @@ ASSETS: dict[str, str] = {
     "favicon.svg": "image/svg+xml",
 }
 
+# Без Cache-Control браузер кэширует файлы эвристически (по Last-Modified) и
+# после обновления кода может взять старый app.js к новому index.html: скрипт
+# падает, и страница остаётся пустой. no-cache — всегда сверяться с сервером
+# (по ETag, обычно ответ 304 без тела).
+NO_CACHE = {"Cache-Control": "no-cache"}
+
 
 @router.get("/", include_in_schema=False)
 async def root() -> RedirectResponse:
@@ -34,6 +40,7 @@ async def ui_index() -> FileResponse:
     return FileResponse(
         STATIC_DIR / "index.html",
         media_type="text/html; charset=utf-8",
+        headers=NO_CACHE,
     )
 
 
@@ -42,4 +49,4 @@ async def ui_asset(name: str) -> FileResponse:
     media_type = ASSETS.get(name)
     if media_type is None:
         raise HTTPException(status_code=404)
-    return FileResponse(STATIC_DIR / name, media_type=media_type)
+    return FileResponse(STATIC_DIR / name, media_type=media_type, headers=NO_CACHE)

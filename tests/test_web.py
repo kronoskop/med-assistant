@@ -19,6 +19,13 @@ def test_ui_assets_served(client):
         assert response.text.strip()
 
 
+def test_ui_revalidated_after_updates(client):
+    # Старый закэшированный app.js к новому index.html даёт пустую страницу.
+    for path in ("/ui", "/ui/app.js", "/ui/styles.css", "/ui/review.js"):
+        response = client.get(path)
+        assert response.headers.get("cache-control") == "no-cache", path
+
+
 def test_ui_unknown_file_is_json_404(client):
     response = client.get("/ui/no-such-file.js")
     assert response.status_code == 404
