@@ -9,11 +9,15 @@
   попал ли ожидаемый документ в выдачу. Нужны собранный индекс и модель
   эмбеддингов в LM Studio.
 
+- `compare` — сравнить два готовых прогона `chat` (например, двух моделей):
+  итог по языкам, время и вопросы, где результат разошёлся. Сервер не нужен.
+
 Ответы модели в отчёт не пишутся целиком: только длина, признак привязки и
 документы сносок. Набор вопросов — черновик, эталон проверяет врач.
 
     uv run python tools/bench.py chat --url http://127.0.0.1:8001
     uv run python tools/bench.py retrieval
+    uv run python tools/bench.py compare --base eval/results/A.jsonl --candidate eval/results/B.jsonl
 """
 
 from __future__ import annotations
@@ -203,6 +207,64 @@ def summarize(rows: list[dict], mode: str) -> str:
     return "\n".join(lines)
 
 
+def load_rows(path: Path) -> list[dict]:
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def compare(base: list[dict], candidate: list[dict], base_name: str = "база", candidate_name: str = "кандидат") -> str:
+    """Сравнение двух прогонов `chat` на одном наборе вопросов.
+
+    При `--repeat` вопрос считается верным, если верна большая часть попыток.
+    Вопросы, которых нет в одном из прогонов, в сравнение не входят.
+    """
+
+    def by_id(rows: list[dict]) -> dict[str, dict]:
+        grouped: dict[str, list[dict]] = defaultdict(list)
+        for row in rows:
+            grouped[row["id"]].append(row)
+        return {
+            qid: {
+                "lang": items[0]["lang"],
+                "ok": sum(1 for r in items if r.get("ok")) * 2 > len(items),
+                "errors": sum(1 for r in items if "error" in r),
+                "first": [r["first_token_ms"] for r in items if r.get("first_token_ms")],
+                "total": [r["total_ms"] for r in items if "error" not in r and r.get("total_ms")],
+            }
+            for qid, items in grouped.items()
+        }
+
+    a, b = by_id(base), by_id(candidate)
+    common = sorted(set(a) & set(b))
+    groups: dict[str, list[str]] = defaultdict(list)
+    for qid in common:
+        groups[a[qid]["lang"]].append(qid)
+        groups["все"].append(qid)
+    lines = [
+        f"база: {base_name}",
+        f"кандидат: {candidate_name}",
+        f"{'язык':<5} {'n':>3} {'верно база':>11} {'кандидат':>9} {'1-е слово p50':>14} {'всего p50':>12} {'ошибки':>8}",
+    ]
+    for lang, ids in groups.items():
+        ok_a = sum(1 for q in ids if a[q]["ok"])
+        ok_b = sum(1 for q in ids if b[q]["ok"])
+        first = [_p([v for q in ids for v in side[q]["first"]], 50) for side in (a, b)]
+        total = [_p([v for q in ids for v in side[q]["total"]], 50) for side in (a, b)]
+        errors = [sum(side[q]["errors"] for q in ids) for side in (a, b)]
+        lines.append(
+            f"{lang:<5} {len(ids):>3} {ok_a:>11} {ok_b:>9} {first[0] + '→' + first[1]:>14} "
+            f"{total[0] + '→' + total[1]:>12} {str(errors[0]) + '→' + str(errors[1]):>8}"
+        )
+    gained = [q for q in common if b[q]["ok"] and not a[q]["ok"]]
+    lost = [q for q in common if a[q]["ok"] and not b[q]["ok"]]
+    lines.append(f"стало верно ({len(gained)}): {', '.join(gained) or '—'}")
+    lines.append(f"стало неверно ({len(lost)}): {', '.join(lost) or '—'}")
+    skipped = sorted(set(a) ^ set(b))
+    if skipped:
+        lines.append(f"есть только в одном прогоне, не сравнивались: {', '.join(skipped)}")
+    lines.append("Время в мс, «база→кандидат». Разброс от прогона к прогону — около ±3 верных ответов.")
+    return "\n".join(lines)
+
+
 def _p(values: list[float], q: int) -> str:
     if not values:
         return "—"
@@ -223,7 +285,7 @@ def _progress(row: dict) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("mode", choices=["chat", "retrieval"])
+    parser.add_argument("mode", choices=["chat", "retrieval", "compare"])
     parser.add_argument("--url", default="http://127.0.0.1:8001")
     parser.add_argument("--questions", type=Path, default=QUESTIONS)
     parser.add_argument("--lang", choices=["ru", "uz", "en"])
@@ -233,7 +295,15 @@ def main() -> None:
     parser.add_argument("--only", help="id вопросов через запятую, например ru-02,uz-01")
     parser.add_argument("--show", action="store_true", help="печатать текст ответа и маркеры ссылок")
     parser.add_argument("--label", default="", help="подпись прогона в имени файла, например модель")
+    parser.add_argument("--base", type=Path, help="compare: прогон chat, с которым сравниваем (.jsonl)")
+    parser.add_argument("--candidate", type=Path, help="compare: новый прогон chat (.jsonl)")
     args = parser.parse_args()
+
+    if args.mode == "compare":
+        if not (args.base and args.candidate):
+            parser.error("compare: нужны --base и --candidate")
+        print(compare(load_rows(args.base), load_rows(args.candidate), args.base.stem, args.candidate.stem))
+        return
 
     rows = run_chat(args) if args.mode == "chat" else run_retrieval(args)
     summary = summarize(rows, args.mode)

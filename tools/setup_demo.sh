@@ -4,7 +4,7 @@
 #   ./tools/setup_demo.sh          # всё по порядку; повторный запуск быстрый
 #   ./tools/setup_demo.sh stop     # остановить сервер демо
 #
-# Что нужно заранее: LM Studio с загруженной Gemma 4 E4B (или MedGemma). Tailscale — по желанию: без него
+# Что нужно заранее: LM Studio с загруженной MedGemma 2 4B (или Gemma 4 E4B). Tailscale — по желанию: без него
 # интерфейс доступен только на этой машине.
 set -euo pipefail
 
@@ -51,12 +51,20 @@ if ! curl -fsS -m 3 "$LMS_URL/models" >/dev/null 2>&1; then
 fi
 MODELS="$(curl -fsS "$LMS_URL/models" | python3 -c 'import json,sys; print("\n".join(m["id"] for m in json.load(sys.stdin)["data"]))')"
 echo "Модели в LM Studio:"; echo "$MODELS" | sed 's/^/  /'
-# Gemma 4 E4B — по замеру на kmm (2026-11-13): 43/62 против 33–36 у MedGemma,
-# вдвое быстрее и сама ставит ссылки. MedGemma — запасной вариант.
-CHAT_MODEL="${LMSTUDIO_MODEL:-$( { echo "$MODELS" | grep -iE 'gemma-4-e4b' || echo "$MODELS" | grep -iE 'med-?gemma' || true; } | head -1)}"
+# MedGemma 2 4B (E4B) — по решению Kron 2026-12-22, до замера на kmm: та же
+# архитектура, что у Gemma 4 E4B, по карточке Google сильнее в ответах по
+# материалам (94,8 против 85,2). 26B A4B сюда не подходит: шаблон требует
+# «2-» сразу перед 4b/e4b. Gemma 4 E4B (замер 2026-11-13: 43/62) — запасной
+# вариант, MedGemma 1.5 — последний.
+CHAT_MODEL="${LMSTUDIO_MODEL:-$( { echo "$MODELS" | grep -iE 'med-?gemma-?2-e?4b' || echo "$MODELS" | grep -iE 'gemma-4-e4b' || echo "$MODELS" | grep -iE 'med-?gemma' || true; } | head -1)}"
 EMBED_MODEL="${EMBEDDING_MODEL:-$(echo "$MODELS" | grep -i 'e5-small' | head -1 || true)}"
-[[ -n "$CHAT_MODEL" ]] || fail "Ни Gemma 4 E4B, ни MedGemma не найдены в LM Studio. Скачайте её в разделе Discover (лучше MLX-сборку, если есть)."
+[[ -n "$CHAT_MODEL" ]] || fail "Ни MedGemma 2 4B, ни Gemma 4 E4B, ни MedGemma не найдены в LM Studio. Скачайте MedGemma 2 4B в разделе Discover (лучше MLX-сборку, если есть)."
 echo "Чат: $CHAT_MODEL"
+if echo "$CHAT_MODEL" | grep -qiE 'med-?gemma-?2'; then
+  echo "MedGemma 2 по умолчанию рассуждает перед ответом, а это съедает лимит ответа."
+  echo "Выключите Thinking в настройках модели в LM Studio; проверка после первого вопроса:"
+  echo "  grep -o 'reasoning_chars=[0-9]*' $LOG_FILE | tail -3   (должно быть 0)"
+fi
 echo "Эмбеддинги: внутри сервиса (intfloat/multilingual-e5-small, скачается при первой сборке)"
 
 say "3/6 Настройки"

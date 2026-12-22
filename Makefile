@@ -1,4 +1,4 @@
-.PHONY: install run test bench bench-retrieval
+.PHONY: install run test bench bench-retrieval bench-compare
 
 UVICORN_HOST ?= 127.0.0.1
 UVICORN_PORT ?= 8001
@@ -20,3 +20,7 @@ bench:
 # Только отбор фрагментов, без генерации: нужен индекс и модель эмбеддингов.
 bench-retrieval:
 	uv run python tools/bench.py retrieval $(ARGS)
+
+# Сравнить два прогона chat: make bench-compare ARGS="--base eval/results/A.jsonl --candidate eval/results/B.jsonl"
+bench-compare:
+	uv run python tools/bench.py compare $(ARGS)
